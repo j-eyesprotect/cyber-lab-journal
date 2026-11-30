@@ -1,6 +1,6 @@
 Start-ad-servcies.sh
 
-
+'''
 #!/bin/bash
 
 echo "===== démmarrage services sssd et winbind ====="
@@ -32,7 +32,7 @@ else
  echo -e "winbind: \033[31minactive\033[0m"
 fi
 
-
+'''
 
 
 Stop-ad-services.sh
