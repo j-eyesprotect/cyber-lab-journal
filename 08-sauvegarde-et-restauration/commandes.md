@@ -21,13 +21,36 @@ Sur `Ubuntu-01` (prévu) : `/etc/rsyslog.d/`, `/etc/logrotate.d/`
 - bit SGID posé (les nouveaux fichiers héritent automatiquement du bon groupe)
 - mode `2750` : lecture + traversée pour le groupe (consultation uniquement, pas d'écriture), rien du tout pour "autres"
 
+## Niveau 2 — script minimal (copie + durcissement des permissions)
+
+Première version fonctionnelle : copie simple des 4 départements, sans condition ni rotation, avec re-application du groupe/SGID après chaque copie (pour ne pas dépendre de l'état antérieur du dossier de destination).
+
+```bash
+#!/bin/bash
+echo "===== Sauvegarde régulière dossiers entreprise ====="
+
+cp -r /srv/entreprise/direction/. /var/backups/entreprise/direction
+chgrp 2001115 /var/backups/entreprise/direction
+chmod 2750 /var/backups/entreprise/direction
+
+cp -r /srv/entreprise/administration/. /var/backups/entreprise/administration
+chgrp 2001113 /var/backups/entreprise/administration
+chmod 2750 /var/backups/entreprise/administration
+
+cp -r /srv/entreprise/commerciaux/. /var/backups/entreprise/commerciaux
+chgrp 2001114 /var/backups/entreprise/commerciaux
+chmod 2750 /var/backups/entreprise/commerciaux
+
+cp -r /srv/entreprise/informatique/. /var/backups/entreprise/informatique
+chgrp 2001116 /var/backups/entreprise/informatique
+chmod 2750 /var/backups/entreprise/informatique
+```
+
 ## Niveau 3 — condition "a changé depuis le dernier backup ?"
 
 Piège identifié : comparer uniquement la date de modification du **dossier** source ne suffit pas — cette date ne change que si un fichier est ajouté/supprimé dedans, pas si le contenu d'un fichier existant est modifié. Solution retenue : un fichier marqueur `.last_backup` par département, comparé via `find -newer` (qui regarde la date de chaque fichier individuellement, pas juste celle du dossier).
 
 Deuxième piège (premier lancement) : si le fichier marqueur n'existe pas encore, `find -newer` échoue et la condition croit à tort qu'il n'y a rien de nouveau. Fix : tester d'abord l'existence du marqueur (`! -f`) avec un OU logique (`||`) — si le marqueur n'existe pas, le backup se déclenche directement sans même interroger `find`.
-
-## Script de sauvegarde (version actuelle)
 
 ```bash
 #!/bin/bash
@@ -73,8 +96,6 @@ else
     echo "Aucun changement sur informatique, backup ignoré"
 fi
 ```
-
-Le `chgrp`/`chmod` sont reposés après chaque copie, volontairement : un script d'automatisation ne doit jamais supposer que l'état d'avant est garanti (si le dossier de destination est recréé pour une raison X, les permissions seraient perdues sans ce filet de sécurité).
 
 ## Leçons apprises
 
