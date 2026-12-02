@@ -1,5 +1,3 @@
-[03-sécurisation-avec-rsync.md](https://github.com/user-attachments/files/35754320/03-securisation-avec-rsync.md)
-
 # Phase C - Sécurisation des clés avec rrsync
 
 ## Contexte
