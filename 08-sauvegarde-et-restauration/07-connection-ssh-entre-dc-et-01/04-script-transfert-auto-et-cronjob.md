@@ -54,3 +54,38 @@ Conséquence du bug n°2 : un essai ayant échoué avait quand même créé `.la
 **Correction ponctuelle** : suppression manuelle du fichier `.last_sent` erroné (`sudo rm .../commerciaux/.last_sent`) pour réinitialiser la détection.
 
 ### Résultat du test
+
+Vérifié côté Ubuntu-01 : `commerciaux/` créé dans `received-from-dc/`, avec les 4 backups datés dedans.
+
+## Généralisation : boucle sur les 4 départements
+
+Une fois le principe validé sur un seul département, le même bloc est répété pour `administration`, `direction` et `informatique` via une boucle `for`, pour éviter de dupliquer le code 4 fois :
+
+```bash
+#!/bin/bash
+echo "===== Tranfert de sauvegarde automatisé par backupsync ====="
+
+for DEPT in commerciaux administration direction informatique; do
+    DERNIER=$(ls -1 /var/backups/entreprise/$DEPT | grep -E '^[0-9]{4}-' | tail -n 1)
+    MARKER=/var/backups/entreprise/$DEPT/.last_sent
+    SRC=/var/backups/entreprise/$DEPT/$DERNIER
+
+    if [ ! -f "$MARKER" ] || [ "$SRC" -nt "$MARKER" ]; then
+        echo "[$DEPT] Nouveau backup détecté : $DERNIER"
+        if rsync -av -e "ssh -i /root/.ssh/backupsync_to_01" /var/backups/entreprise/$DEPT/ backupsync@ubuntu-01:$DEPT/; then
+            touch "$MARKER"
+            echo "[$DEPT] Transfert réussi"
+        else
+            echo "[$DEPT] Connexion à ubuntu-01 impossible, transfert ignoré"
+        fi
+    else
+        echo "[$DEPT] Aucun nouveau backup à transférer"
+    fi
+done
+```
+
+`$DEPT` prend tour à tour chaque nom de la liste ; tout le bloc entre `do` et `done` s'exécute une fois par département. Le préfixe `[$DEPT]` dans chaque message permet de savoir précisément lequel a réussi, échoué, ou n'avait rien de nouveau.
+
+## Prochaine étape (à faire la prochaine session)
+- **Cronjob** : planifier ce script sur Ubuntu-DC, décalé après le cron de sauvegarde existant (ex: sauvegarde à `0 * * * *`, transfert à `5 * * * *`).
+- **Script de nettoyage côté Ubuntu-01** : la clé SSH restreinte (`rrsync -wo`) ne permet aucune commande à distance, donc impossible de faire le ménage dans `received-from-dc/` depuis Ubuntu-DC. Il faudra un script de rotation **local** sur Ubuntu-01, similaire à celui déjà utilisé pour les sauvegardes classiques, mais pointé sur les dossiers reçus.
