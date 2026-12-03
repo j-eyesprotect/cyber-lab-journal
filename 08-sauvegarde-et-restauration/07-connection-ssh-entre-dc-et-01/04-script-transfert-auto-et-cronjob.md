@@ -1,5 +1,4 @@
-
-[04-script-transfert-auto-et-cronjob.md](https://github.com/user-attachments/files/35824634/04-script-transfert-auto-et-cronjob.md)
+[04-script-transfert-auto-et-cronjob.md](https://github.com/user-attachments/files/35834567/04-script-transfert-auto-et-cronjob.md)
 # Phase C - Script de transfert automatisé des sauvegardes (DC → 01)
 
 ## Contexte
@@ -54,7 +53,14 @@ Conséquence du bug n°2 : un essai ayant échoué avait quand même créé `.la
 **Correction ponctuelle** : suppression manuelle du fichier `.last_sent` erroné (`sudo rm .../commerciaux/.last_sent`) pour réinitialiser la détection.
 
 ### Résultat du test
-
+```
+Nouveau backup détecté : 2026-12-03_11-00-01
+sending incremental file list
+created directory commerciaux
+[... 4 dossiers datés + .last_backup transférés ...]
+sent 5.294 bytes  received 761 bytes
+Transfert réussi
+```
 Vérifié côté Ubuntu-01 : `commerciaux/` créé dans `received-from-dc/`, avec les 4 backups datés dedans.
 
 ## Généralisation : boucle sur les 4 départements
@@ -86,6 +92,61 @@ done
 
 `$DEPT` prend tour à tour chaque nom de la liste ; tout le bloc entre `do` et `done` s'exécute une fois par département. Le préfixe `[$DEPT]` dans chaque message permet de savoir précisément lequel a réussi, échoué, ou n'avait rien de nouveau.
 
+Testé et fonctionnel sur Ubuntu-DC pour les 4 départements.
+
+## Script de nettoyage côté réception (Ubuntu-01)
+
+La clé SSH restreinte (`rrsync -wo`) ne permet aucune commande à distance (pas de shell, `no-pty`) — impossible donc de faire le ménage dans `received-from-dc/` depuis Ubuntu-DC. Il faut un script de rotation **local**, exécuté sur Ubuntu-01 elle-même, en root, sans SSH ni rsync (tout est déjà sur la même machine).
+
+Même logique de rotation que les scripts de sauvegarde existants (garder les 5 plus récents), combinée à la boucle `for` sur les départements :
+
+```bash
+#!/bin/bash
+echo "===== nettoyage dossiers backup receive from DC ====="
+
+for DEPT in commerciaux administration direction informatique; do
+
+    COUNT=$(ls -1t /var/backups/received-from-dc/$DEPT/ | wc -l)
+    if [ "$COUNT" -gt 5 ]; then
+        ls -1t /var/backups/received-from-dc/$DEPT/ | tail -n +6 | while read -r ancien; do
+            rm -rf /var/backups/received-from-dc/$DEPT/$ancien
+            echo "[$DEPT]=== dossier nettoyé ==="
+        done
+    else
+        echo "[$DEPT]=== rien à supprimer ==="
+    fi
+done
+```
+
+### Erreur de structure rencontrée et correction
+Une version intermédiaire remplaçait le `done` fermant le `while` par un `else` destiné à l'`if` englobant — syntaxiquement invalide, car `if/then/else/fi` et `while/do/done` sont deux structures indépendantes, chacune avec son propre mot de fermeture. Le `while` imbriqué dans l'`if` doit être fermé (`done`) **avant** d'écrire le `else` de l'`if`.
+
+Testé et fonctionnel sur Ubuntu-01 (sortie "rien à supprimer" cohérente, chaque département ayant ≤ 5 backups reçus au moment du test — la branche de suppression n'a pas encore été testée en conditions réelles, faute de dépasser le seuil).
+
+## Cronjobs
+
+Les sauvegardes locales tournent déjà à `0 * * * *` sur DC et sur 01. Les deux nouvelles étapes s'enchaînent avec un décalage, pour laisser le temps à chaque étape précédente de finir :
+
+| Étape | Machine | Horaire | Pourquoi ce décalage |
+|---|---|---|---|
+| Sauvegarde locale | DC + 01 | `0 * * * *` | déjà en place |
+| Transfert DC → 01 | DC | `5 * * * *` | 5 min après la sauvegarde locale de DC |
+| Nettoyage des reçus | Ubuntu-01 | `10 * * * *` | 5 min de plus pour être sûr que le transfert est arrivé |
+
+Sur Ubuntu-DC (`sudo crontab -e`) :
+```
+5 * * * * /usr/local/bin/transfert-vers-01.sh
+```
+
+Sur Ubuntu-01 (`sudo crontab -e`) :
+```
+10 * * * * /usr/local/bin/clean-backups-receivre-from-dc.sh
+```
+
+Activés le 2026-12-03 vers 20h55. À vérifier le lendemain : logs/comportement du passage de 21h00 (heure locale Paris) / 20h00 UTC (heure des serveurs Linux).
+
 ## Prochaine étape (à faire la prochaine session)
-- **Cronjob** : planifier ce script sur Ubuntu-DC, décalé après le cron de sauvegarde existant (ex: sauvegarde à `0 * * * *`, transfert à `5 * * * *`).
-- **Script de nettoyage côté Ubuntu-01** : la clé SSH restreinte (`rrsync -wo`) ne permet aucune commande à distance, donc impossible de faire le ménage dans `received-from-dc/` depuis Ubuntu-DC. Il faudra un script de rotation **local** sur Ubuntu-01, similaire à celui déjà utilisé pour les sauvegardes classiques, mais pointé sur les dossiers reçus.
+- Script symétrique de transfert **01 → DC** (même principe, juste la direction inversée).
+- Script de nettoyage côté DC pour `received-from-01/` (même logique que celui d'Ubuntu-01 ci-dessus).
+- Cronjobs associés pour ces deux scripts.
+- Vérifier le bon déroulement de l'enchaînement complet (sauvegarde → transfert → nettoyage) sur un ou plusieurs cycles horaires avant de considérer la Phase C terminée.
