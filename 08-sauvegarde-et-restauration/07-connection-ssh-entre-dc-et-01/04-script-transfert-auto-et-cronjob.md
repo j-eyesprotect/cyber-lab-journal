@@ -1,4 +1,4 @@
-[04-script-transfert-auto-et-cronjob.md](https://github.com/user-attachments/files/35856538/04-script-transfert-auto-et-cronjob.md)
+[04-script-transfert-auto-et-cronjob.md](https://github.com/user-attachments/files/35857323/04-script-transfert-auto-et-cronjob.md)
 # Phase C - Script de transfert automatisé des sauvegardes (DC ↔ 01)
 
 ## Contexte
@@ -212,6 +212,46 @@ Sur Ubuntu-01 (`sudo crontab -e`) :
 ```
 
 Activés le 2026-12-03 (sens DC→01, vers 20h55) et le 2026-12-04 (sens 01→DC, vers 08h40).
+
+
+## Redirection de sortie des cronjobs vers des logs
+
+Comme noté plus haut, cron ne conserve pas les `echo` des scripts par défaut (pas de terminal pour les afficher). Ajout d'une redirection de sortie sur chaque ligne de cron, pour garder un historique consultable à tout moment sans avoir à être présent au moment de l'exécution.
+
+Sur Ubuntu-DC (`sudo crontab -e`) :
+```
+0 * * * * /usr/local/bin/save-backups-entreprise.sh >> /var/log/save-backups-entreprise.log 2>&1
+5 * * * * /usr/local/bin/transfert-vers-01.sh >> /var/log/transfert-vers-01.log 2>&1
+10 * * * * /usr/local/bin/clean-backups-received-from-01.sh >> /var/log/clean-backups-received-from-01.log 2>&1
+```
+
+Sur Ubuntu-01 (`sudo crontab -e`) :
+```
+0 * * * * /usr/local/bin/save-logs-auto.sh >> /var/log/save-logs-auto.log 2>&1
+5 * * * * /usr/local/bin/save-backups-logs-remote.sh >> /var/log/save-backups-logs-remote.log 2>&1
+10 * * * * /usr/local/bin/clean-backups-receivre-from-dc.sh >> /var/log/clean-backups-receivre-from-dc.log 2>&1
+```
+
+- `>> fichier.log` : ajoute la sortie normale à la suite du fichier (sans écraser l'historique des passages précédents).
+- `2>&1` : redirige aussi les messages d'erreur dans le même fichier.
+
+Consultation à tout moment, sans attendre d'être devant l'écran à l'heure d'exécution :
+```bash
+cat /var/log/transfert-vers-01.log
+# ou, pour ne voir que les derniers passages si le fichier s'allonge :
+tail -n 20 /var/log/transfert-vers-01.log
+```
+
+### Horodatage des passages dans les logs
+
+Les fichiers de log ne contenaient au départ aucune heure — juste les `echo` du script, sans savoir quand chaque bloc avait eu lieu. Ajout de la date/heure directement sur le premier `echo` de chaque script (celui qui annonce son nom), pour que chaque passage dans le log commence par un horodatage :
+
+```bash
+echo "===== $(date '+%F %T') - nettoyage dossiers backup receive from DC ====="
+```
+
+`$(date '+%F %T')` : `%F` → date au format `AAAA-MM-JJ`, `%T` → heure `HH:MM:SS`. Même ajout fait sur le premier `echo` des 6 scripts (sauvegarde, transfert, nettoyage, dans les deux sens).
+
 
 ## Bilan
 
