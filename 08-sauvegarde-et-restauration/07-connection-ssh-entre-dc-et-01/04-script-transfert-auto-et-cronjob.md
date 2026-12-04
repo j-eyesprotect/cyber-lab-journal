@@ -259,5 +259,5 @@ Les deux sens de la réplication croisée des sauvegardes (DC ↔ 01) sont en pl
 
 ## Prochaine étape
 - **Vérification en conditions réelles** : laisser tourner un ou plusieurs cycles horaires complets (dans les deux sens) et confirmer via `grep CRON /var/log/syslog` que tout s'enchaîne bien sans intervention manuelle.
-- Envisager d'ajouter une redirection de sortie dans les lignes de cron (`>> /var/log/<script>.log 2>&1`) pour conserver une trace des `echo` de chaque script, actuellement perdus sous cron.
+
 - **Phase D** : test de restauration réelle (reste à faire, mis de côté pour l'instant).
