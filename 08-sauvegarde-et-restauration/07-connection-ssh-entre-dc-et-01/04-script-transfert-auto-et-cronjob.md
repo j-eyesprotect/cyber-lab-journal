@@ -1,13 +1,17 @@
-[04-script-transfert-auto-et-cronjob.md](https://github.com/user-attachments/files/35834567/04-script-transfert-auto-et-cronjob.md)
-# Phase C - Script de transfert automatisé des sauvegardes (DC → 01)
+[04-script-transfert-auto-et-cronjob.md](https://github.com/user-attachments/files/35855517/04-script-transfert-auto-et-cronjob.md)
+-# Phase C - Script de transfert automatisé des sauvegardes (DC ↔ 01)
 
 ## Contexte
-Les connexions SSH restreintes via `rrsync` sont en place et testées dans les deux sens (voir 03-sécurisation-avec-rsync.md). Il reste à automatiser le transfert réel des sauvegardes de chaque département (commerciaux, administration, direction, informatique) depuis Ubuntu-DC vers Ubuntu-01.
+Les connexions SSH restreintes via `rrsync` sont en place et testées dans les deux sens (voir 03-sécurisation-avec-rsync.md). Il reste à automatiser le transfert réel des sauvegardes depuis Ubuntu-DC vers Ubuntu-01 (4 départements), puis dans l'autre sens, depuis Ubuntu-01 vers Ubuntu-DC (logs centralisés, source unique).
 
 ## Objectif
 - Envoyer uniquement ce qui est nouveau (pas retransférer ce qui a déjà été envoyé).
-- Ne pas planter si Ubuntu-01 est injoignable (juste logguer et continuer).
-- Rester dans le contexte d'exécution habituel : le script tourne via le cron de **root** sur Ubuntu-DC (comme les scripts de sauvegarde existants), et utilise la clé privée `/root/.ssh/backupsync_to_01` pour se connecter *en tant que* `backupsync` côté distant.
+- Ne pas planter si la machine distante est injoignable (juste logguer et continuer).
+- Rester dans le contexte d'exécution habituel : chaque script tourne via le cron de **root** sur sa machine (comme les scripts de sauvegarde existants), et utilise sa clé privée dédiée pour se connecter *en tant que* `backupsync` côté distant.
+
+---
+
+# Sens DC → 01
 
 ## Première version : un seul département (commerciaux)
 
@@ -92,7 +96,7 @@ done
 
 `$DEPT` prend tour à tour chaque nom de la liste ; tout le bloc entre `do` et `done` s'exécute une fois par département. Le préfixe `[$DEPT]` dans chaque message permet de savoir précisément lequel a réussi, échoué, ou n'avait rien de nouveau.
 
-Testé et fonctionnel sur Ubuntu-DC pour les 4 départements.
+Testé et fonctionnel sur Ubuntu-DC pour les 4 départements. Fichier : `/usr/local/bin/transfert-vers-01.sh`.
 
 ## Script de nettoyage côté réception (Ubuntu-01)
 
@@ -121,32 +125,99 @@ done
 ### Erreur de structure rencontrée et correction
 Une version intermédiaire remplaçait le `done` fermant le `while` par un `else` destiné à l'`if` englobant — syntaxiquement invalide, car `if/then/else/fi` et `while/do/done` sont deux structures indépendantes, chacune avec son propre mot de fermeture. Le `while` imbriqué dans l'`if` doit être fermé (`done`) **avant** d'écrire le `else` de l'`if`.
 
-Testé et fonctionnel sur Ubuntu-01 (sortie "rien à supprimer" cohérente, chaque département ayant ≤ 5 backups reçus au moment du test — la branche de suppression n'a pas encore été testée en conditions réelles, faute de dépasser le seuil).
+Testé et fonctionnel sur Ubuntu-01 (sortie "rien à supprimer" cohérente, chaque département ayant ≤ 5 backups reçus au moment du test — la branche de suppression n'a pas encore été testée en conditions réelles, faute de dépasser le seuil). Fichier : `/usr/local/bin/clean-backups-receivre-from-dc.sh`.
 
-## Cronjobs
+---
 
-Les sauvegardes locales tournent déjà à `0 * * * *` sur DC et sur 01. Les deux nouvelles étapes s'enchaînent avec un décalage, pour laisser le temps à chaque étape précédente de finir :
+# Sens 01 → DC
+
+Même principe que DC → 01, mais plus simple : Ubuntu-01 n'a qu'**une seule source** à transférer (`/var/backups/logs-remote/`, les logs centralisés — voir 06-sauvegarde-logs-ubuntu-01.md), contrairement aux 4 départements de DC. Pas besoin de boucle `for`.
+
+⚠️ Point de vigilance rencontré : ne pas confondre `/var/log/remote/` (la source **brute**, utilisée par `save-logs-auto.sh` pour faire la sauvegarde initiale) avec `/var/backups/logs-remote/` (le dossier de **sauvegardes déjà faites**, celui qu'il faut transférer vers DC). Exactement la même distinction que `/srv/entreprise/...` (source brute) vs `/var/backups/entreprise/...` (sauvegardes) côté DC.
+
+## Script de transfert (Ubuntu-01 → Ubuntu-DC)
+
+Repris directement de la version "un seul département" ci-dessus, adapté à la source unique :
+
+```bash
+#!/bin/bash
+echo "===== Transfert de sauvegarde automatisé vers Ubuntu-DC ====="
+
+DERNIER=$(ls -1 /var/backups/logs-remote | grep -E '^[0-9]{4}-' | tail -n 1)
+MARKER=/var/backups/logs-remote/.last_sent
+SRC=/var/backups/logs-remote/$DERNIER
+
+if [ ! -f "$MARKER" ] || [ "$SRC" -nt "$MARKER" ]; then
+    echo "Nouveau backup détecté : $DERNIER"
+    if rsync -av -e "ssh -i /root/.ssh/backupsync_to_dc" /var/backups/logs-remote/ backupsync@ubuntu-dc:logs-remote/; then
+        touch "$MARKER"
+        echo "Transfert réussi"
+    else
+        echo "Connexion à ubuntu-dc impossible, transfert ignoré"
+    fi
+else
+    echo "Aucun nouveau backup à transférer"
+fi
+```
+
+Différences avec la version `commerciaux` : source (`/var/backups/logs-remote`), clé (`backupsync_to_dc`, générée *sur* Ubuntu-01 pour se connecter *vers* DC), destination (`backupsync@ubuntu-dc`), pas de boucle. Fichier : `/usr/local/bin/save-backups-logs-remote.sh`.
+
+## Script de nettoyage côté réception (Ubuntu-DC)
+
+Même logique que le nettoyage sur Ubuntu-01, mais sans boucle puisqu'il n'y a qu'une seule source reçue (`received-from-01/logs-remote/` n'existe pas en sous-dossier par département — tout est dans `received-from-01/` directement) :
+
+```bash
+#!/bin/bash
+echo "===== nettoyage dossiers backup receive from 01 ====="
+
+COUNT=$(ls -1t /var/backups/received-from-01/ | wc -l)
+if [ "$COUNT" -gt 5 ]; then
+    ls -1t /var/backups/received-from-01/ | tail -n +6 | while read -r ancien; do
+        rm -rf /var/backups/received-from-01/$ancien
+        echo "=== dossier nettoyé : $ancien ==="
+    done
+else
+    echo "=== rien à supprimer ==="
+fi
+```
+
+Écrit en autonomie, correct du premier coup après une relecture attentive (seul point à surveiller en général sur ce genre de script recyclé : bien remplacer **tous** les chemins et variables de l'ancienne version, pas seulement une partie). Fichier : `/usr/local/bin/clean-backups-received-from-01.sh`.
+
+---
+
+## Cronjobs (les deux sens)
+
+Les sauvegardes locales tournent déjà à `0 * * * *` sur DC et sur 01. Chaque sens (transfert puis nettoyage) s'enchaîne avec un décalage, pour laisser le temps à l'étape précédente de finir :
 
 | Étape | Machine | Horaire | Pourquoi ce décalage |
 |---|---|---|---|
 | Sauvegarde locale | DC + 01 | `0 * * * *` | déjà en place |
 | Transfert DC → 01 | DC | `5 * * * *` | 5 min après la sauvegarde locale de DC |
-| Nettoyage des reçus | Ubuntu-01 | `10 * * * *` | 5 min de plus pour être sûr que le transfert est arrivé |
+| Nettoyage des reçus (depuis DC) | Ubuntu-01 | `10 * * * *` | 5 min de plus pour être sûr que le transfert est arrivé |
+| Transfert 01 → DC | Ubuntu-01 | `5 * * * *` | 5 min après la sauvegarde locale de 01 |
+| Nettoyage des reçus (depuis 01) | Ubuntu-DC | `10 * * * *` | 5 min de plus pour être sûr que le transfert est arrivé |
 
 Sur Ubuntu-DC (`sudo crontab -e`) :
 ```
+0 * * * * /usr/local/bin/save-logs-auto-dc.sh
 5 * * * * /usr/local/bin/transfert-vers-01.sh
+10 * * * * /usr/local/bin/clean-backups-received-from-01.sh
 ```
 
 Sur Ubuntu-01 (`sudo crontab -e`) :
 ```
+0 * * * * /usr/local/bin/save-logs-auto.sh
+5 * * * * /usr/local/bin/save-backups-logs-remote.sh
 10 * * * * /usr/local/bin/clean-backups-receivre-from-dc.sh
 ```
 
-Activés le 2026-12-03 vers 20h55. À vérifier le lendemain : logs/comportement du passage de 21h00 (heure locale Paris) / 20h00 UTC (heure des serveurs Linux).
+Activés le 2026-12-03 (sens DC→01, vers 20h55) et le 2026-12-04 (sens 01→DC, vers 08h40).
 
-## Prochaine étape (à faire la prochaine session)
-- Script symétrique de transfert **01 → DC** (même principe, juste la direction inversée).
-- Script de nettoyage côté DC pour `received-from-01/` (même logique que celui d'Ubuntu-01 ci-dessus).
-- Cronjobs associés pour ces deux scripts.
-- Vérifier le bon déroulement de l'enchaînement complet (sauvegarde → transfert → nettoyage) sur un ou plusieurs cycles horaires avant de considérer la Phase C terminée.
+## Bilan
+
+Les deux sens de la réplication croisée des sauvegardes (DC ↔ 01) sont en place : comptes dédiés, clés restreintes par `rrsync`, scripts de transfert incrémentaux avec gestion d'erreur, scripts de nettoyage locaux (la restriction `rrsync -wo` empêchant tout nettoyage à distance), et cronjobs décalés pour enchaîner sauvegarde → transfert → nettoyage sans collision.
+
+## Prochaine étape
+- **Vérification en conditions réelles** : laisser tourner un ou plusieurs cycles horaires complets (dans les deux sens) et confirmer via `grep CRON /var/log/syslog` que tout s'enchaîne bien sans intervention manuelle.
+- Envisager d'ajouter une redirection de sortie dans les lignes de cron (`>> /var/log/<script>.log 2>&1`) pour conserver une trace des `echo` de chaque script, actuellement perdus sous cron.
+- **Phase D** : test de restauration réelle (reste à faire, mis de côté pour l'instant).
