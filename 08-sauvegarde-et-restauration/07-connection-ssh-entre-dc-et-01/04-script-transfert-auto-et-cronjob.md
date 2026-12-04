@@ -1,5 +1,5 @@
-[04-script-transfert-auto-et-cronjob.md](https://github.com/user-attachments/files/35855517/04-script-transfert-auto-et-cronjob.md)
--# Phase C - Script de transfert automatisé des sauvegardes (DC ↔ 01)
+[04-script-transfert-auto-et-cronjob.md](https://github.com/user-attachments/files/35856538/04-script-transfert-auto-et-cronjob.md)
+# Phase C - Script de transfert automatisé des sauvegardes (DC ↔ 01)
 
 ## Contexte
 Les connexions SSH restreintes via `rrsync` sont en place et testées dans les deux sens (voir 03-sécurisation-avec-rsync.md). Il reste à automatiser le transfert réel des sauvegardes depuis Ubuntu-DC vers Ubuntu-01 (4 départements), puis dans l'autre sens, depuis Ubuntu-01 vers Ubuntu-DC (logs centralisés, source unique).
@@ -199,7 +199,7 @@ Les sauvegardes locales tournent déjà à `0 * * * *` sur DC et sur 01. Chaque 
 
 Sur Ubuntu-DC (`sudo crontab -e`) :
 ```
-0 * * * * /usr/local/bin/save-logs-auto-dc.sh
+0 * * * * /usr/local/bin/save-backups-entreprise.sh
 5 * * * * /usr/local/bin/transfert-vers-01.sh
 10 * * * * /usr/local/bin/clean-backups-received-from-01.sh
 ```
