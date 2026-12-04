@@ -1,4 +1,4 @@
-[04-script-transfert-auto-et-cronjob.md](https://github.com/user-attachments/files/35857323/04-script-transfert-auto-et-cronjob.md)
+[04-script-transfert-auto-et-cronjob.md](https://github.com/user-attachments/files/35859437/04-script-transfert-auto-et-cronjob.md)
 # Phase C - Script de transfert automatisé des sauvegardes (DC ↔ 01)
 
 ## Contexte
@@ -213,7 +213,6 @@ Sur Ubuntu-01 (`sudo crontab -e`) :
 
 Activés le 2026-12-03 (sens DC→01, vers 20h55) et le 2026-12-04 (sens 01→DC, vers 08h40).
 
-
 ## Redirection de sortie des cronjobs vers des logs
 
 Comme noté plus haut, cron ne conserve pas les `echo` des scripts par défaut (pas de terminal pour les afficher). Ajout d'une redirection de sortie sur chaque ligne de cron, pour garder un historique consultable à tout moment sans avoir à être présent au moment de l'exécution.
@@ -252,12 +251,68 @@ echo "===== $(date '+%F %T') - nettoyage dossiers backup receive from DC ====="
 
 `$(date '+%F %T')` : `%F` → date au format `AAAA-MM-JJ`, `%T` → heure `HH:MM:SS`. Même ajout fait sur le premier `echo` des 6 scripts (sauvegarde, transfert, nettoyage, dans les deux sens).
 
+## Script annexe : simulation d'activité pour tester le pipeline
+
+Pour éviter d'avoir à générer manuellement du changement depuis Win-Client (connexion à chaque compte, etc.), un script de simulation tourne sur Ubuntu-DC : à chaque passage, il choisit un département au hasard parmi les 4 et une action au hasard (créer, modifier ou supprimer un fichier texte), directement dans `/srv/entreprise/$DEPT/` — la source brute utilisée par le script de sauvegarde (`save-backups-entreprise.sh`).
+
+Tourne en root via cron, donc pas de souci de permissions pour écrire dans les dossiers protégés par groupe (le bit SGID fait hériter automatiquement le bon groupe aux nouveaux fichiers). Pour ne jamais toucher aux vrais fichiers du labo (`note_interne.txt`, etc.), le script ne crée, modifie et supprime que des fichiers qu'il a lui-même générés, préfixés `sim_`.
+
+```bash
+#!/bin/bash
+echo "===== $(date '+%F %T') - simulation d'activité entreprise ====="
+
+DEPARTEMENTS=(commerciaux administration direction informatique)
+DEPT=${DEPARTEMENTS[$RANDOM % 4]}
+DOSSIER=/srv/entreprise/$DEPT
+
+ACTIONS=(creer modifier supprimer)
+ACTION=${ACTIONS[$RANDOM % 3]}
+
+case "$ACTION" in
+    creer)
+        FICHIER="$DOSSIER/sim_$(date +%s).txt"
+        echo "Fichier généré automatiquement le $(date '+%F %T')" > "$FICHIER"
+        chgrp --reference="$DOSSIER" "$FICHIER"
+        echo "[$DEPT] Création : $(basename "$FICHIER")"
+        ;;
+    modifier)
+        CIBLE=$(ls -1 "$DOSSIER" | grep '^sim_' | shuf -n 1)
+        if [ -n "$CIBLE" ]; then
+            echo "Ligne ajoutée le $(date '+%F %T')" >> "$DOSSIER/$CIBLE"
+            echo "[$DEPT] Modification : $CIBLE"
+        else
+            echo "[$DEPT] Aucun fichier simulé à modifier pour l'instant"
+        fi
+        ;;
+    supprimer)
+        CIBLE=$(ls -1 "$DOSSIER" | grep '^sim_' | shuf -n 1)
+        if [ -n "$CIBLE" ]; then
+            rm -f "$DOSSIER/$CIBLE"
+            echo "[$DEPT] Suppression : $CIBLE"
+        else
+            echo "[$DEPT] Aucun fichier simulé à supprimer pour l'instant"
+        fi
+        ;;
+esac
+```
+
+- `$RANDOM % 4` / `$RANDOM % 3` : bash génère un nombre aléatoire, le modulo le ramène dans la plage voulue pour choisir un index au hasard dans chaque liste.
+- `shuf -n 1` : prend une ligne au hasard dans une liste de noms de fichiers, pour cibler un fichier `sim_` aléatoire à modifier ou supprimer.
+- Si aucun fichier `sim_` n'existe encore dans le département tiré (cas du tout début), les actions modifier/supprimer ne plantent pas, elles l'indiquent juste dans le log et ne font rien.
+
+Fichier : `/usr/local/bin/simulation-activite.sh`, `root:root`, `chmod 750`.
+
+Cron (toutes les 5 minutes, loggé) :
+```
+*/5 * * * * /usr/local/bin/simulation-activite.sh >> /var/log/simulation-activite.log 2>&1
+```
+
+Objectif : générer de l'activité réaliste dans les 4 départements sans intervention manuelle, pour que le pipeline complet (sauvegarde → transfert → nettoyage, dans les deux sens) soit testé en conditions quasi réelles au fil des cycles horaires.
 
 ## Bilan
 
-Les deux sens de la réplication croisée des sauvegardes (DC ↔ 01) sont en place : comptes dédiés, clés restreintes par `rrsync`, scripts de transfert incrémentaux avec gestion d'erreur, scripts de nettoyage locaux (la restriction `rrsync -wo` empêchant tout nettoyage à distance), et cronjobs décalés pour enchaîner sauvegarde → transfert → nettoyage sans collision.
+Les deux sens de la réplication croisée des sauvegardes (DC ↔ 01) sont en place : comptes dédiés, clés restreintes par `rrsync`, scripts de transfert incrémentaux avec gestion d'erreur, scripts de nettoyage locaux (la restriction `rrsync -wo` empêchant tout nettoyage à distance), cronjobs décalés pour enchaîner sauvegarde → transfert → nettoyage sans collision, et logs horodatés pour suivre chaque passage.
 
 ## Prochaine étape
-- **Vérification en conditions réelles** : laisser tourner un ou plusieurs cycles horaires complets (dans les deux sens) et confirmer via `grep CRON /var/log/syslog` que tout s'enchaîne bien sans intervention manuelle.
-
+- **Vérification en conditions réelles** : laisser tourner un ou plusieurs cycles horaires complets (dans les deux sens) et confirmer via les logs et `grep CRON /var/log/syslog` que tout s'enchaîne bien sans intervention manuelle.
 - **Phase D** : test de restauration réelle (reste à faire, mis de côté pour l'instant).
