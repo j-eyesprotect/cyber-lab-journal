@@ -95,4 +95,4 @@ Test réalisé : nouvelle connexion SSH depuis le PC Windows vers les deux machi
 - Accès SSH d'administration personnel préservé via `192.168.56.0/24`.
 - Connexions SSH croisées DC ↔ 01 (sauvegardes) toujours fonctionnelles, via `192.168.10.0/24`.
 - Services Samba et syslog non impactés.
-- Niveau de restriction volontairement moins strict que prévu initialement (sous-réseau entier plutôt qu'IP unique par serveur partenaire) — compromis assumé, pas un bug.
+- Choix de sécurité volontaire : ouverture au sous-réseau entier plutôt qu'aux seules IP partenaires, jugée acceptable dans un réseau interne isolé. Piste d'amélioration : remplacer par les deux règles ciblées par IP si le niveau de confiance du réseau venait à changer.
