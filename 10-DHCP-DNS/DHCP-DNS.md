@@ -1,4 +1,4 @@
-[DHCP-DNS-Labo.md](https://github.com/user-attachments/files/36256490/DHCP-DNS-Labo.md)
+[DHCP-DNS-Labo.md](https://github.com/user-attachments/files/36261739/DHCP-DNS-Labo.md)
 ---
 title: DHCP/DNS — Labo pratique (CYBER-LAB)
 aliases: [DHCP DNS Labo, Labo DHCP, journal DHCP labo]
@@ -122,5 +122,53 @@ Capture refaite spécifiquement pour ce test, sur Ubuntu-DC, avec `sudo tcpdump 
 - Le `xid` (transaction ID) est le fil conducteur pour relier les 4 paquets d'une même négociation entre eux.
 - `tcpdump -v` est nécessaire pour voir le type de message DHCP exact (`DHCP-Message (53)`) — sans `-v`, tout message client apparaît générique en "Request" BOOTP, tout message serveur en "Reply".
 - `-n` désactive **toute** résolution de nom à l'affichage (IP *et* ports), peu importe le mécanisme derrière — vérifié concrètement : `bootps`/`bootpc` redeviennent `67`/`68`, et un nom résolu via winbind (`win-serv-ad`) redevient une IP brute.
+
+## Exercice 4 — DHCP + DDNS sur WIN-AD-DC01 (12/12/2026)
+
+**Objectif (chapitre 10) :** ajouter le rôle DHCP sur WIN-AD-DC01 (déjà serveur DNS/AD), activer la mise à jour dynamique DNS, vérifier qu'un client Windows obtient automatiquement son enregistrement `A` dans `cyberlab.local` sans intervention manuelle.
+
+**Décision — cohabitation des deux serveurs DHCP sur le même `/24` :** plutôt que de désactiver `isc-dhcp-server` sur Ubuntu-DC, les deux serveurs restent actifs simultanément avec des pools strictement non chevauchants :
+- Ubuntu-DC : `192.168.10.100` → `192.168.10.200` (inchangé depuis l'Exercice 1)
+- WIN-AD-DC01 : `192.168.10.201` → `192.168.10.240`
+
+Aucun conflit réel possible même si les deux serveurs répondent à la même requête broadcast : le client choisit une seule offre, et le serveur « perdant » n'agit pas puisque le `REQUEST` broadcasté nomme explicitement le Server-ID du serveur choisi.
+
+**Installation du rôle DHCP :** Gestionnaire de serveur → Ajouter des rôles et fonctionnalités → rôle **DHCP**.
+
+**Autorisation AD (obligatoire) :** un serveur DHCP non autorisé dans l'annuaire AD ignore silencieusement toutes les requêtes clientes — protection native contre les serveurs DHCP non autorisés (rogue). L'assistant de configuration post-installation (« Assistant Configuration post-installation DHCP ») a géré en une fois :
+- la création des groupes de sécurité DHCP,
+- l'autorisation du serveur dans AD, avec les identifiants `CYBERLAB\Administrateur`.
+
+Les deux étapes confirmées « Terminé ». Le service DHCP a été redémarré ensuite (requis par l'assistant pour que les groupes de sécurité prennent effet).
+
+**Création de l'étendue (`192.168.10.201-240`) :**
+- Masque : `255.255.255.0`
+- Exclusions : aucune — toutes les IP statiques du labo (`.10`, `.20`, `.40`, `.50`) sont `< .201`, donc déjà hors de cette plage.
+- Passerelle (routeur) : laissée vide — cohérent avec l'absence de routeur dans ce réseau isolé (même logique qu'Exercice 1).
+- Domaine/serveur DNS : auto-renseignés `cyberlab.local` / `192.168.10.50`.
+- WINS : ignoré (non utilisé dans ce labo).
+- Étendue activée immédiatement.
+
+**Paramètres DNS de l'étendue (onglet DNS) — laissés aux valeurs par défaut Microsoft :**
+- *Mettre à jour les enregistrements DNS uniquement si le client DHCP le demande* (plutôt que *Toujours mettre à jour*) : c'est le bon défaut pour des clients Windows modernes, qui demandent systématiquement la mise à jour eux-mêmes. Basculer sur *Toujours mettre à jour* ferait du serveur DHCP le propriétaire de l'enregistrement DNS à la place du client, au risque de conflits de permissions.
+- *Ignorer les enregistrements PTR et A lorsque le bail est supprimé* (coché) : traduction française trompeuse — ça ne veut pas dire « ignorer » au sens de ne rien faire, mais bien nettoyer (supprimer) les enregistrements PTR/A obsolètes quand le bail expire. Comportement voulu, laissé coché.
+- Compatibilité NT4.0 et désactivation des mises à jour PTR : laissées décochées (aucun client legacy dans ce labo).
+
+**Vérification zone DNS (`cyberlab.local`, propriétés générales) :** mise à jour dynamique déjà réglée sur **Sécurisé uniquement** — cohérent avec une zone intégrée à l'AD et des clients joints au domaine (authentification Kerberos). Aucun changement nécessaire.
+
+**Côté client (Win-Client) :** bascule de la carte réseau sur *Obtenir une adresse IP automatiquement* / *Obtenir les adresses des serveurs DNS automatiquement*. Résultat obtenu :
+- IPv4 : `192.168.10.201` → bien dans la nouvelle étendue WIN-AD-DC01 (`.201-240`), pas dans celle d'Ubuntu-DC
+- Serveur DNS : `192.168.10.50`
+- Suffixe DNS : `cyberlab.local`
+
+**Vérification DDNS (console DNS, WIN-AD-DC01 → zone `cyberlab.local`) :** un enregistrement **Hôte (A)** `DESKTOP-BD3407I` → `192.168.10.201` est apparu automatiquement, sans aucune action manuelle de création ou de modification dans la console DNS.
+
+### Ce qu'il faut retenir
+
+- La DDNS sert à garder les enregistrements DNS synchronisés automatiquement avec les IP distribuées dynamiquement par DHCP — sans elle, chaque changement d'IP côté client nécessiterait une mise à jour manuelle de la zone DNS.
+- Contrairement à `isc-dhcp-server` (Exercice 1), Windows DHCP propose une vraie fonctionnalité d'exclusion dédiée dans l'assistant de création d'étendue — mais elle n'était pas nécessaire ici puisque toutes les IP statiques existantes étaient déjà hors de la plage choisie.
+- Deux serveurs DHCP peuvent cohabiter sans conflit sur le même réseau tant que leurs pools ne se chevauchent jamais — pas besoin de choisir entre les désactiver l'un l'autre.
+- Un serveur DHCP Windows doit être **autorisé dans l'AD** pour fonctionner ; sans autorisation, il reste silencieux et ignore toutes les requêtes clientes (protection anti-rogue DHCP).
+- Le réglage « uniquement si le client le demande » reste le bon choix par défaut avec des clients Windows modernes — c'est le client, pas le serveur DHCP, qui doit rester propriétaire de son enregistrement DNS.
 
 [[04 - DHCP-DNS|← Cours DHCP/DNS]] · [[Idees-Exercices-Labo]] · [[dora-analyse|Pour comparer : même analyse en mode Packet Tracer/relais]]
