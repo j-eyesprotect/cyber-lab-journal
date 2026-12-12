@@ -1,5 +1,4 @@
-[DHCP-DNS-Labo.md](https://github.com/user-attachments/files/36255553/DHCP-DNS-Labo.md)
-
+[DHCP-DNS-Labo.md](https://github.com/user-attachments/files/36256331/DHCP-DNS-Labo.md)
 ---
 title: DHCP/DNS — Labo pratique (CYBER-LAB)
 aliases: [DHCP DNS Labo, Labo DHCP, journal DHCP labo]
@@ -73,16 +72,51 @@ Ces trois champs confirment un bail fonctionnel de bout en bout, pas qu'une IP t
 
 **À faire plus tard :** basculer aussi Win-Client en DHCP (même logique, côté Windows) — pas fait ce soir, prévu avec/après l'Exercice 4.
 
-## Exercice 3 — Capture DORA avec tcpdump (en cours, démarré le 11/12/2026)
+## Exercice 3 — Capture DORA avec tcpdump (11-12/12/2026)
 
 **Objectif (chapitre 7) :** capturer les 4 paquets DORA (Discover/Offer/Request/Ack) pendant une négociation DHCP, comparer l'affichage avec/sans `-n`.
 
-**Fait ce soir :**
-- Capture lancée en simultané sur Ubuntu-DC et Ubuntu-Client : `sudo tcpdump -i enp0s3 port 67 or port 68`
-- Pour forcer une nouvelle négociation sur un client déjà sous NetworkManager (pas de `dhclient`, donc le `dhclient -r`/`dhclient` du chapitre 11 ne s'applique pas) : `sudo nmcli connection down netplan-enp0s3` puis `sudo nmcli connection up netplan-enp0s3`
-- Résultat obtenu : seulement **2 paquets** capturés (1 Request, 1 Reply) au lieu des 4 attendus pour un DORA complet — vus à l'identique des deux côtés (même segment réseau, confirmé).
-- Un premier essai en `-v`/`-vv` a été fait pour décoder le type de message DHCP précis, mais pas encore interprété.
+### Premier essai (11/12) : seulement 2 paquets, pas 4
 
-**Point ouvert à reprendre :** pourquoi seulement 2 paquets et pas 4 ? Piste à explorer : `nmcli connection down/up` ne fait peut-être qu'un renouvellement auprès d'un serveur déjà connu (le client se souvient de son bail précédent), plutôt qu'une vraie redécouverte DORA depuis zéro (chapitre 7 : DORA = négociation d'un client *sans aucune IP*, qui ne connaît encore aucun serveur). À tester la prochaine fois : relancer la capture avec `-v`/`-vv` pour lire le type exact de message DHCP, et/ou provoquer une vraie remise à zéro (ex: redémarrage complet de la VM client) pour voir si les 4 paquets DORA apparaissent cette fois.
+Capture lancée avec `sudo tcpdump -i enp0s3 port 67 or port 68`, négociation forcée via `sudo nmcli connection down netplan-enp0s3` puis `up` — résultat : seulement **Request + Reply (ACK)**, jamais de Discover/Offer.
 
-[[04 - DHCP-DNS|← Cours DHCP/DNS]] · [[Idees-Exercices-Labo]]
+**Explication trouvée :** NetworkManager conserve sur disque la mémoire du dernier bail obtenu (fichier `/var/lib/NetworkManager/internal-<uuid>-enp0s3.lease`), même après un redémarrage complet de la VM. Tant que ce fichier existe, le client retente directement un `REQUEST` pour reprendre son ancienne IP plutôt qu'un vrai `DISCOVER` — un autre état légitime du protocole DHCP (reconduction de bail), mais pas le DORA complet du chapitre 7, qui ne concerne qu'un client sans aucune mémoire d'un bail antérieur.
+
+### Deuxième essai (12/12) : DORA complet obtenu
+
+Pour forcer une vraie redécouverte, le fichier de bail a été supprimé avant de relancer la connexion :
+```
+sudo nmcli connection down netplan-enp0s3
+sudo rm /var/lib/NetworkManager/internal-1eef7e45-3b9d-3043-bee3-fc5925c90273-enp0s3.lease
+sudo nmcli connection up netplan-enp0s3
+```
+Capture (`tcpdump -i enp0s3 -v port 67 or port 68`, sur Ubuntu-DC et Ubuntu-Client en simultané) → **4 paquets**, même `xid 0xc4db9db5` sur les 4, confirmant qu'ils appartiennent à la même négociation.
+
+#### 1. DHCP Discover
+
+![Paquet 1 - DHCP Discover](img/labo/01-discover.png)
+
+#### 2. DHCP Offer
+
+![Paquet 2 - DHCP Offer](img/labo/02-offer.png)
+
+#### 3. DHCP Request
+
+![Paquet 3 - DHCP Request](img/labo/03-request.png)
+
+#### 4. DHCP Ack
+
+![Paquet 4 - DHCP Ack](img/labo/04-ack.png)
+
+### Comparaison avec/sans `-n`
+
+Capturé sans `-n` : aucune différence observée avec ce qu'aurait donné `-n`, les IP s'affichent en clair des deux côtés — **sauf** sur Ubuntu-DC, où le champ `Domain-Name-Server` s'est affiché comme `win-serv-ad` au lieu de `192.168.10.50`. Hypothèse : Ubuntu-DC est intégré au domaine AD (realmd/sssd/winbind, voir l'intégration Linux-AD du 21-22/11), ce qui lui donne accès à une résolution de noms AD (via winbind) que Ubuntu-Client, non joint au domaine, n'a pas — à vérifier plus précisément une prochaine fois (`wbinfo`, pas forcément un vrai PTR DNS classique). Cohérent avec le chapitre 5 : la zone reverse `in-addr.arpa` n'existe toujours pas (exercice 5, pas encore fait), donc ce n'est très probablement pas une résolution DNS reverse classique.
+
+### Ce qu'il faut retenir
+
+- Le DORA à 4 messages (chapitre 7) ne s'observe que pour un client qui n'a **aucune mémoire** d'un bail antérieur — un cas plus rare en pratique qu'il n'y paraît.
+- Un client qui a déjà eu une IP (même après reboot, même bail expiré) tente d'abord un `REQUEST` direct en 2 messages ; le DORA complet n'intervient que si ce `REQUEST` échoue ou si le client est vraiment vierge.
+- Le `xid` (transaction ID) est le fil conducteur pour relier les 4 paquets d'une même négociation entre eux.
+- `tcpdump -v` est nécessaire pour voir le type de message DHCP exact (`DHCP-Message (53)`) — sans `-v`, tout message client apparaît générique en "Request" BOOTP, tout message serveur en "Reply".
+
+[[04 - DHCP-DNS|← Cours DHCP/DNS]] · [[Idees-Exercices-Labo]] · [[dora-analyse|Pour comparer : même analyse en mode Packet Tracer/relais]]
