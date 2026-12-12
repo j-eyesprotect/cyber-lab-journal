@@ -1,4 +1,4 @@
-[DHCP-DNS-Labo.md](https://github.com/user-attachments/files/36256331/DHCP-DNS-Labo.md)
+[DHCP-DNS-Labo.md](https://github.com/user-attachments/files/36256490/DHCP-DNS-Labo.md)
 ---
 title: DHCP/DNS — Labo pratique (CYBER-LAB)
 aliases: [DHCP DNS Labo, Labo DHCP, journal DHCP labo]
@@ -108,9 +108,12 @@ Capture (`tcpdump -i enp0s3 -v port 67 or port 68`, sur Ubuntu-DC et Ubuntu-Clie
 
 ![Paquet 4 - DHCP Ack](img/labo/04-ack.png)
 
-### Comparaison avec/sans `-n`
+### Comparaison avec/sans `-n` (testée le 12/12, après coup)
 
-Capturé sans `-n` : aucune différence observée avec ce qu'aurait donné `-n`, les IP s'affichent en clair des deux côtés — **sauf** sur Ubuntu-DC, où le champ `Domain-Name-Server` s'est affiché comme `win-serv-ad` au lieu de `192.168.10.50`. Hypothèse : Ubuntu-DC est intégré au domaine AD (realmd/sssd/winbind, voir l'intégration Linux-AD du 21-22/11), ce qui lui donne accès à une résolution de noms AD (via winbind) que Ubuntu-Client, non joint au domaine, n'a pas — à vérifier plus précisément une prochaine fois (`wbinfo`, pas forcément un vrai PTR DNS classique). Cohérent avec le chapitre 5 : la zone reverse `in-addr.arpa` n'existe toujours pas (exercice 5, pas encore fait), donc ce n'est très probablement pas une résolution DNS reverse classique.
+Capture refaite spécifiquement pour ce test, sur Ubuntu-DC, avec `sudo tcpdump -i enp0s3 -v -n port 67 or port 68` (négociation déclenchée par un simple `nmcli connection down`/`up` côté client, bail déjà connu donc 2 paquets Request/ACK suffisants pour comparer l'affichage). Deux différences concrètes par rapport à la capture sans `-n` :
+
+1. **Les ports** : sans `-n`, `255.255.255.255.bootps` / `192.168.10.100.bootpc` (noms de service résolus) ; avec `-n`, `255.255.255.255.67` / `192.168.10.100.68` (numéros de port bruts). `-n` désactive donc aussi la résolution des noms de service, pas seulement celle des adresses IP.
+2. **Le mystère `win-serv-ad` résolu** : avec `-n`, le champ `Domain-Name-Server` affiche directement `192.168.10.50` — le nom `win-serv-ad` vu dans la première capture (sans `-n`) a complètement disparu. Ça confirme que c'était bien une résolution de nom faite par tcpdump lui-même (via un mécanisme disponible sur Ubuntu-DC, probablement winbind du fait de son intégration AD — pas la zone reverse classique, qui n'existe toujours pas à ce stade). `-n` coupe cette résolution quelle que soit sa source.
 
 ### Ce qu'il faut retenir
 
@@ -118,5 +121,6 @@ Capturé sans `-n` : aucune différence observée avec ce qu'aurait donné `-n`,
 - Un client qui a déjà eu une IP (même après reboot, même bail expiré) tente d'abord un `REQUEST` direct en 2 messages ; le DORA complet n'intervient que si ce `REQUEST` échoue ou si le client est vraiment vierge.
 - Le `xid` (transaction ID) est le fil conducteur pour relier les 4 paquets d'une même négociation entre eux.
 - `tcpdump -v` est nécessaire pour voir le type de message DHCP exact (`DHCP-Message (53)`) — sans `-v`, tout message client apparaît générique en "Request" BOOTP, tout message serveur en "Reply".
+- `-n` désactive **toute** résolution de nom à l'affichage (IP *et* ports), peu importe le mécanisme derrière — vérifié concrètement : `bootps`/`bootpc` redeviennent `67`/`68`, et un nom résolu via winbind (`win-serv-ad`) redevient une IP brute.
 
 [[04 - DHCP-DNS|← Cours DHCP/DNS]] · [[Idees-Exercices-Labo]] · [[dora-analyse|Pour comparer : même analyse en mode Packet Tracer/relais]]
