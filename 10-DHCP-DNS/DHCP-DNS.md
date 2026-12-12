@@ -171,4 +171,4 @@ Les deux étapes confirmées « Terminé ». Le service DHCP a été redémarré
 - Un serveur DHCP Windows doit être **autorisé dans l'AD** pour fonctionner ; sans autorisation, il reste silencieux et ignore toutes les requêtes clientes (protection anti-rogue DHCP).
 - Le réglage « uniquement si le client le demande » reste le bon choix par défaut avec des clients Windows modernes — c'est le client, pas le serveur DHCP, qui doit rester propriétaire de son enregistrement DNS.
 
-[[04 - DHCP-DNS|← Cours DHCP/DNS]] · [[Idees-Exercices-Labo]] · [[dora-analyse|Pour comparer : même analyse en mode Packet Tracer/relais]]
+
