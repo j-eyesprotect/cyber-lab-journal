@@ -171,4 +171,55 @@ Les deux étapes confirmées « Terminé ». Le service DHCP a été redémarré
 - Un serveur DHCP Windows doit être **autorisé dans l'AD** pour fonctionner ; sans autorisation, il reste silencieux et ignore toutes les requêtes clientes (protection anti-rogue DHCP).
 - Le réglage « uniquement si le client le demande » reste le bon choix par défaut avec des clients Windows modernes — c'est le client, pas le serveur DHCP, qui doit rester propriétaire de son enregistrement DNS.
 
+## Exercice 5 — Zone de recherche inversée sur WIN-AD-DC01 (14/12/2026)
+
+**Objectif (chapitre 5) :** créer une zone de recherche inversée pour `192.168.10.0/24` sur WIN-AD-DC01, puis vérifier avec `nslookup`/`dig -x` qu'une IP de client DHCP renvoie bien son nom.
+
+**Rappel conceptuel — pourquoi les octets sont inversés :** le DNS délègue toujours de la racine vers le détail, de droite à gauche (`www.cyberlab.local` : `local` → `cyberlab` → `www`, du plus général au plus spécifique). Une IP est organisée dans l'autre sens : le premier octet est le plus général (bloc d'allocation large), le dernier le plus spécifique (l'hôte). Pour que la délégation DNS fonctionne correctement sur une IP, il faut donc inverser l'ordre des octets — d'où le suffixe `.in-addr.arpa` et le nom de zone `10.168.192.in-addr.arpa` pour `192.168.10.0/24`.
+
+**Création de la zone (assistant « Nouvelle zone » → Zones de recherche inversée) :**
+
+#### 1. Type de zone
+
+![Type de zone](img/labo/05-reverse-type-zone.png)
+
+Zone principale + enregistrement dans Active Directory, même logique que `cyberlab.local`.
+
+#### 2. ID réseau
+
+![ID réseau](img/labo/06-reverse-id-reseau.png)
+
+L'ID réseau est saisi dans l'ordre normal (`192.168.10`) ; l'assistant calcule et affiche lui-même le nom de zone déjà inversé (`10.168.192.in-addr.arpa`) — aucune inversion manuelle à faire.
+
+#### 3. Mise à jour dynamique
+
+![Mise à jour dynamique](img/labo/07-reverse-maj-dynamique.png)
+
+Mises à jour dynamiques sécurisées uniquement, cohérent avec la zone directe.
+
+**Premier test — IP non concernée (`.101`, piège identifié en cours de route) :** en testant la résolution inverse d'une IP de Win-Client obtenue juste avant (`192.168.10.101`), aucun enregistrement PTR trouvé (`NXDOMAIN`). **Explication :** les deux serveurs DHCP cohabitant sur le même réseau (Exercice 4) peuvent tous les deux répondre à un `DISCOVER` broadcast — le client accepte la première offre valide, pas forcément celle du serveur visé. Ici, c'est Ubuntu-DC qui a répondu en premier, attribuant `.101` (pool `.100-.200`). Or `isc-dhcp-server` n'a jamais été configuré avec de la DDNS (aucun `ddns-update-style` dans sa config) : aucune mise à jour DNS n'est déclenchée, ni en direct ni en inverse, quand c'est lui qui distribue l'IP.
+
+**Correction :** le service `isc-dhcp-server` a été arrêté temporairement sur Ubuntu-DC, puis un `ipconfig /release` + `ipconfig /renew` a été refait sur Win-Client — cette fois le bail vient bien de WIN-AD-DC01, IP `192.168.10.201`.
+
+**Vérification finale :**
+
+#### 4. `dig -x` depuis Ubuntu-DC
+
+![Test dig -x](img/labo/08-reverse-dig-test.png)
+
+`status: NOERROR`, réponse `201.10.168.192.in-addr.arpa → DESKTOP-BD3407I.cyberlab.local`.
+
+#### 5. `nslookup` depuis Win-Client
+
+![Test nslookup](img/labo/09-reverse-nslookup-test.png)
+
+Le message « DNS request timed out... Address: ::1 » qui apparaît en premier est juste `nslookup` qui échoue à résoudre le nom de son propre serveur pour l'affichage — du bruit cosmétique sans rapport avec la requête. La vraie réponse, juste en dessous, est correcte : `192.168.10.201 → DESKTOP-BD3407I.cyberlab.local`.
+
+### Ce qu'il faut retenir
+
+- Les octets d'une IP sont inversés dans une zone de recherche inversée parce que le DNS délègue toujours du général vers le spécifique, de droite à gauche — et l'ordre « général → spécifique » d'une IP est inverse de celui d'un nom de domaine.
+- Faire cohabiter deux serveurs DHCP sur le même réseau (Exercice 4) a une vraie conséquence pratique : on ne maîtrise pas quel serveur répond à un client donné, négociation par négociation — même sans conflit d'IP.
+- Seul le serveur DHCP configuré avec de la DDNS (ici WIN-AD-DC01) met à jour les zones DNS ; un serveur DHCP sans DDNS (ici `isc-dhcp-server`) distribue des IP valides mais ne laisse aucune trace dans le DNS, direct ou inverse.
+- Avec `nslookup`, un message de type « DNS request timed out » en tête de résultat ne signifie pas forcément que la requête a échoué : il peut s'agir d'une résolution annexe (le nom du serveur interrogé) séparée de la vraie réponse, qui suit juste en dessous.
+
 
