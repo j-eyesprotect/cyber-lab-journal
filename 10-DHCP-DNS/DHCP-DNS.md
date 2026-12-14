@@ -233,6 +233,35 @@ Le message « DNS request timed out... Address: ::1 » qui apparaît en premier 
 
 **Incident annexe rencontré en cours de route (avant le vrai test) :** en coupant uniquement Ubuntu-DC, un `ipconfig /release` sur Win-Client (qui était encore en `.101`, attribué par erreur par Ubuntu-DC avant l'Exercice 5) a fait basculer la machine en adresse **APIPA** (`169.254.214.178`), alors que WIN-AD-DC01 était pourtant toujours actif. Explication la plus probable : après un `/release`, Windows retente une acquisition avec un délai très court avant de basculer en APIPA par sécurité ; un `/renew` manuel juste après, avec un timing normal, a bien abouti sur `192.168.10.201` auprès de WIN-AD-DC01.
 
+## Exercice 7 — PTR manuel pour une machine statique (Ubuntu-01, 14/12/2026)
+
+**Objectif (chapitre 5, idée notée plus tôt) :** créer manuellement un enregistrement PTR pour Ubuntu-01 (`192.168.10.20`, IP statique) dans la zone inversée, et comprendre pourquoi une machine statique n'obtient jamais ce PTR toute seule.
+
+**Pourquoi c'est nécessaire :** contrairement aux clients DHCP (Win-Client, Ubuntu-Client), une machine en IP statique ne passe jamais par le mécanisme de DDNS vu aux Exercices 4 et 5 — personne ne déclenche jamais de mise à jour DNS pour elle. Sans intervention manuelle, elle reste donc invisible en résolution inverse, même si la zone existe. Vérifié avant modification : `nslookup ubuntu-01.cyberlab.local` → `NXDOMAIN` (aucun enregistrement A non plus).
+
+**Création (A + PTR en une seule opération) :** dans la console DNS, zone directe `cyberlab.local` → **Nouvel hôte (A ou AAAA)** → nom `ubuntu-01`, IP `192.168.10.20`, case **« Créer un enregistrement de pointeur (PTR) associé »** cochée.
+
+![Enregistrement A créé](img/labo/12-ptr-a-record.png)
+
+Cette case évite de dupliquer le travail dans les deux zones séparément : comme la zone inversée existe déjà (Exercice 5), Windows crée le PTR correspondant automatiquement, dans la foulée du A.
+
+**Incident de vérification — un faux problème :** `dig -x 192.168.10.20` depuis Ubuntu-DC a d'abord renvoyé un PTR incomplet, juste `ubuntu-01.` sans le domaine, alors que `nslookup` depuis Windows affichait bien le nom complet. Vérification directe dans les propriétés du PTR sur WIN-AD-DC01 :
+
+![Propriétés du PTR](img/labo/13-ptr-properties.png)
+
+L'enregistrement est bien formé (`ubuntu-01.cyberlab.local.`, complet). Le problème venait donc d'ailleurs. En interrogeant directement le serveur autoritaire plutôt que le résolveur local d'Ubuntu-DC :
+```
+dig @192.168.10.50 -x 192.168.10.20
+```
+→ réponse complète et correcte : `20.10.168.192.in-addr.arpa. 3600 IN PTR ubuntu-01.cyberlab.local.` Le `dig -x` sans `@` interrogeait le résolveur **stub** local (`127.0.0.53`, systemd-resolved), qui a visiblement tronqué l'affichage — pas un défaut de configuration côté WIN-AD-DC01.
+
+### Ce qu'il faut retenir
+
+- Une IP statique ne reçoit jamais de PTR automatiquement : seule la DDNS liée au DHCP met à jour les zones toute seule. Sur une machine statique, c'est à l'admin de créer l'enregistrement à la main.
+- La case « Créer un enregistrement de pointeur (PTR) associé », lors de la création d'un hôte (A), évite de dupliquer le travail dans les deux zones séparément — à condition que la zone inversée existe déjà.
+- Avant de conclure à une mauvaise configuration DNS, vérifier la source de la réponse : un résolveur stub local (comme `127.0.0.53` sous Ubuntu) peut afficher une version différente de ce que le serveur autoritaire renvoie réellement. Interroger directement le serveur autoritaire (`dig @<IP serveur> ...`) lève le doute.
+
+
 **Test de panne complète (les deux serveurs coupés) :**
 
 ![Panne DHCP](img/labo/10-panne-dhcp.png)
