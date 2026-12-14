@@ -223,3 +223,34 @@ Le message « DNS request timed out... Address: ::1 » qui apparaît en premier 
 - Avec `nslookup`, un message de type « DNS request timed out » en tête de résultat ne signifie pas forcément que la requête a échoué : il peut s'agir d'une résolution annexe (le nom du serveur interrogé) séparée de la vraie réponse, qui suit juste en dessous.
 
 
+## Exercice 6 — Dépannage volontaire : panne DHCP (14/12/2026)
+
+**Objectif :** couper le(s) service(s) DHCP, observer le comportement d'un client qui ne peut plus renouveler son bail, puis relancer le service et vérifier le retour à la normale.
+
+**Point de méthode :** avec deux serveurs DHCP qui cohabitent sur le même réseau (Exercice 4), couper un seul des deux ne suffit pas pour observer une vraie panne — l'autre peut répondre à sa place. Il faut donc couper **les deux** en même temps :
+- Ubuntu-DC : `sudo systemctl stop isc-dhcp-server`
+- WIN-AD-DC01 : service **Serveur DHCP** arrêté depuis `services.msc` (à ne pas confondre avec **Client DHCP**, un service système protégé présent sur toutes les machines Windows, sans rapport avec le rôle serveur).
+
+**Incident annexe rencontré en cours de route (avant le vrai test) :** en coupant uniquement Ubuntu-DC, un `ipconfig /release` sur Win-Client (qui était encore en `.101`, attribué par erreur par Ubuntu-DC avant l'Exercice 5) a fait basculer la machine en adresse **APIPA** (`169.254.214.178`), alors que WIN-AD-DC01 était pourtant toujours actif. Explication la plus probable : après un `/release`, Windows retente une acquisition avec un délai très court avant de basculer en APIPA par sécurité ; un `/renew` manuel juste après, avec un timing normal, a bien abouti sur `192.168.10.201` auprès de WIN-AD-DC01.
+
+**Test de panne complète (les deux serveurs coupés) :**
+
+![Panne DHCP](img/labo/10-panne-dhcp.png)
+
+Sur Win-Client : `ipconfig /release` réussit instantanément (plus aucun serveur à prévenir), mais `ipconfig /renew` échoue après un long délai d'attente : *« Impossible de contacter votre serveur DHCP. Le délai d'attente de la demande a expiré. »* La machine retombe en adresse **APIPA**, et — détail notable — **exactement la même** que lors de l'incident annexe (`169.254.214.178`). Windows ne tire pas une adresse APIPA au hasard à chaque fois : il garde en mémoire la dernière utilisée et vérifie juste par ARP qu'elle est toujours libre avant de la réattribuer.
+
+**Retour à la normale :** les deux services relancés (`systemctl start isc-dhcp-server` sur Ubuntu-DC, service **Serveur DHCP** redémarré sur WIN-AD-DC01), puis nouveau `ipconfig /renew` sur Win-Client :
+
+![Retour à la normale](img/labo/11-retour-normal.png)
+
+Bail obtenu normalement, `192.168.10.201`.
+
+### Ce qu'il faut retenir
+
+- Tant qu'un bail n'est pas explicitement libéré, un client DHCP ne perd pas son IP à la première absence de réponse : il tente d'abord un renouvellement discret en unicast (timers T1/T2), et ne retombe en APIPA que si ça échoue aussi, souvent proche de l'expiration du bail.
+- Avec deux serveurs DHCP sur le même réseau, couper un seul des deux ne provoque pas de vraie panne pour un nouveau client — l'autre peut répondre à sa place. Pour un test de dépannage propre, il faut couper tous les serveurs concernés.
+- Une adresse APIPA (`169.254.0.0/16`) signifie qu'aucun serveur DHCP n'a répondu dans les temps — le message Windows est explicite (« délai d'attente de la demande a expiré »), pas la peine de deviner.
+- Windows réutilise sa dernière adresse APIPA (vérifiée libre par ARP) plutôt que d'en tirer une nouvelle au hasard à chaque auto-configuration.
+- Ne pas confondre le service **Client DHCP** (système, présent partout, protégé) et le service **Serveur DHCP** (le rôle installé en Exercice 4) dans la console Services — seul le second doit être arrêté pour ce test.
+
+
