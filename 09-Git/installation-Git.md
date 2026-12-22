@@ -1,3 +1,10 @@
+---
+tags: [TSSR, journal-github]
+source: https://github.com/j-eyesprotect/cyber-lab-journal
+---
+
+[[TSSR-Index|← Index TSSR]] · [[00-Journal-GitHub|← Journal GitHub]]
+
 # Installation de Git sur Windows — choix effectués
 
 Documentation des options choisies lors de l'installation de **Git 2.56.1** sur Windows (via l'installeur officiel [git-scm.com](https://git-scm.com/downloads)).
