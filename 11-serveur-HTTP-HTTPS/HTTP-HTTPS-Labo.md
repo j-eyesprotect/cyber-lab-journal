@@ -580,4 +580,44 @@ curl -v https://journal-lab.duckdns.org 2>&1 | grep -E "SSL certificate|subject:
 ![Vérification finale : certificat valide, HTTP/2, 200 OK, en-tête HSTS présent](img/09-verification-finale-globale.png)
 > Résultat obtenu : `subject: CN=journal-lab.duckdns.org` (certificat émis pour le bon domaine), `SSL certificate verified via OpenSSL` (chaîne de confiance validée), `HTTP/1.1 200 OK` (serveur fonctionnel), et `Strict-Transport-Security: max-age=31536000; includeSubDomains` (HSTS actif). Les quatre éléments clés du labo confirmés en un seul passage.
 
-**Phase 9 (vérification finale) terminée. Labo HTTP/HTTPS entièrement terminé :** virtual host Apache, nom de domaine DDNS, redirection de port (VirtualBox NAT + Livebox NAT/PAT), pare-feu configuré, certificat HTTPS réel (Let's Encrypt), redirection HTTP→HTTPS automatique, HSTS actif, renouvellement automatique vérifié.
+**Phase 9 (vérification finale) terminée.**
+
+## Exercice 12 — Test de sécurité : listing de répertoire
+
+**Objectif :** vérifier qu'un visiteur ne peut pas accéder à des fichiers qu'il ne devrait pas voir, en testant soi-même le comportement du serveur plutôt que de le supposer.
+
+### Reproduction du cas
+
+```
+sudo mkdir /var/www/ubuntu-websrv/html/test
+sudo touch /var/www/ubuntu-websrv/html/test/secret.txt
+```
+Visite de `https://journal-lab.duckdns.org/test/` (le dossier, sans nom de fichier) : Apache a renvoyé une **liste cliquable du contenu du dossier** (`Index of /test`, avec `secret.txt` dedans), au lieu de refuser l'accès.
+
+**Cause :** Ubuntu active par défaut l'option `Options Indexes` pour tout ce qui se trouve sous `/var/www/` (bloc `<Directory /var/www/>` dans `/etc/apache2/apache2.conf`). N'importe quel dossier sans page d'accueil (`index.html`) expose donc son contenu à quiconque devine ou tombe sur son adresse.
+
+### Correction
+
+Ajout d'un bloc `<Directory>` désactivant spécifiquement cette option, **dans les deux vhosts** (point important, détaillé ci-dessous) :
+```apache
+<Directory /var/www/ubuntu-websrv/html>
+    Options -Indexes
+</Directory>
+```
+Le `-` retire uniquement `Indexes`, sans toucher aux autres options héritées (`FollowSymLinks` reste actif).
+
+**Piège rencontré :** la première correction, ajoutée uniquement dans `ubuntu-websrv.conf` (vhost du port 80), n'a eu aucun effet observable en navigateur. Raison : un bloc `<Directory>` imbriqué dans un `<VirtualHost>` ne s'applique **qu'à ce vhost précis**, pas globalement. Or le trafic testé passait par `https://` (port 443), géré par un fichier entièrement séparé créé par certbot (`ubuntu-websrv-le-ssl.conf`), qui ne contenait pas encore le correctif. Ajouté également dans ce second fichier, puis :
+```
+sudo systemctl reload apache2
+```
+Retest de `https://journal-lab.duckdns.org/test/` : `403 Forbidden`, comportement attendu.
+
+**Nuance à retenir :** cette correction empêche de **découvrir** des fichiers en listant un dossier, mais pas d'y accéder **directement** si leur nom exact est déjà connu (`https://.../test/secret.txt` resterait joignable). La vraie protection d'un fichier sensible est de ne jamais le placer dans le document root public — `Options -Indexes` est une couche de défense supplémentaire, pas une solution à elle seule.
+
+### Nettoyage
+
+```
+sudo rm -r /var/www/ubuntu-websrv/html/test
+```
+
+**Phase 10 (audit de sécurité basique) terminée. Labo HTTP/HTTPS entièrement terminé :** virtual host Apache, nom de domaine DDNS, redirection de port (VirtualBox NAT + Livebox NAT/PAT), pare-feu configuré, certificat HTTPS réel (Let's Encrypt), redirection HTTP→HTTPS automatique, HSTS actif, renouvellement automatique vérifié, listing de répertoire désactivé sur les deux vhosts.
