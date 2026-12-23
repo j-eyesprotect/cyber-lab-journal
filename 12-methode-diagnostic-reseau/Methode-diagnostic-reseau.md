@@ -1,7 +1,4 @@
----
-title: Méthode de diagnostic réseau, appliquée au labo CYBER-LAB
-aliases: [journal diagnostic réseau, pannes CYBER-LAB]
----
+
 
 # Méthode de diagnostic réseau, appliquée au labo CYBER-LAB
 
