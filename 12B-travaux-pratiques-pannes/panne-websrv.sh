@@ -59,8 +59,7 @@ fi
 [ -f "$PAGE" ] && [ -f "$CONF" ] || stop "Fichiers du site introuvables : rien n'a été modifié."
 sain || stop "Le site n'est pas sain au départ : rien n'a été modifié."
 
-choix=(1 2 3 5)
-numero=${choix[RANDOM % ${#choix[@]}]}
+numero=$((RANDOM % 5 + 1))
 droits=$(stat -c '%a' "$PAGE")
 cp -p "$CONF" "$SAUVE" || stop "Sauvegarde impossible : rien n'a été modifié."
 echo "$numero $droits" | base64 > "$ETAT"

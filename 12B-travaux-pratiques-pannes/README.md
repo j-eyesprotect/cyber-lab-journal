@@ -15,7 +15,7 @@ Un script provoque une panne tirée au sort. Je ne connais que le symptôme et j
 
 ## Script tiré au sort et généré par Claude
 
-Je ne choisis pas la panne et je ne la connais pas au départ : le script [`panne-websrv.sh`](panne-websrv.sh) la tire au sort (ligne `RANDOM`). Le même script sert à chaque exercice sur Ubuntu-websrv. La version ci-dessous est la dernière : après l'exercice 1, la panne déjà résolue a été retirée du tirage.
+Je ne choisis pas la panne et je ne la connais pas au départ : le script [`panne-websrv.sh`](panne-websrv.sh) la tire au sort (ligne `RANDOM`). Le même script sert à chaque exercice sur Ubuntu-websrv. La version ci-dessous est la version complète, avec cinq pannes possibles. Pour l'exercice 2 seulement, la panne de l'exercice 1 avait été retirée du tirage.
 
 ```bash
 #!/usr/bin/env bash
@@ -79,8 +79,7 @@ fi
 [ -f "$PAGE" ] && [ -f "$CONF" ] || stop "Fichiers du site introuvables : rien n'a été modifié."
 sain || stop "Le site n'est pas sain au départ : rien n'a été modifié."
 
-choix=(1 2 3 5)
-numero=${choix[RANDOM % ${#choix[@]}]}
+numero=$((RANDOM % 5 + 1))
 droits=$(stat -c '%a' "$PAGE")
 cp -p "$CONF" "$SAUVE" || stop "Sauvegarde impossible : rien n'a été modifié."
 echo "$numero $droits" | base64 > "$ETAT"
@@ -107,3 +106,4 @@ echo "À toi de jouer. En cas de blocage : sudo bash panne-websrv.sh reparer"
 
 - [Exercice 1 : le site HTTPS ne fonctionne plus](exercice-01-site-https.md)
 - [Exercice 2 : le serveur web ne répond plus](exercice-02-apache-arrete.md)
+- [Exercice 3 : le site est bloqué](exercice-03-pare-feu.md)
