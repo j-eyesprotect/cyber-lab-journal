@@ -1,6 +1,6 @@
 # Sécurisation du serveur web HTTP/HTTPS — durcissement Apache
 
-**Contexte :** serveur Apache auto-hébergé (`journal-lab.duckdns.org`), VM Ubuntu derrière la box perso en NAT, certificat Let's Encrypt. Suite pratique du cours `06 - Serveur web HTTP-HTTPS.md` — ce fichier couvre l'audit de sécurité et le durcissement réalisés le 24/12/2026.
+**Contexte :** serveur Apache auto-hébergé (`journal-lab.duckdns.org`), VM Ubuntu derrière la box perso en NAT, certificat Let's Encrypt. Ce fichier couvre l'audit de sécurité et le durcissement réalisés le 24/12/2026.
 
 **Outil utilisé :** [Pentest-Tools.com](https://pentest-tools.com) — Website Vulnerability Scanner (version Light, gratuite, sans compte).
 
