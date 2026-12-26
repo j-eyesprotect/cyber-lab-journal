@@ -606,9 +606,135 @@ sudo ss -tlnp
 
 - [x] Tout repart seul après un redémarrage de la VM
 
+## Étape 29 : conservation des journaux (26/12/2026)
+
+Les journaux de Nginx sont découpés chaque jour par `logrotate`, réglage dans `/etc/logrotate.d/nginx`.
+
+```bash
+sudo nano /etc/logrotate.d/nginx
+```
+
+Une seule valeur modifiée : `rotate 14` devient `rotate 7` (essayé d'abord avec 28). `rotate` est le nombre d'anciennes copies gardées pour chaque journal : avec `daily`, 7 copies font environ une semaine, suffisant pour une machine d'entraînement. En entreprise, la durée se décide avec le responsable et dans le respect de la loi (une adresse IP est une donnée personnelle).
+
+Test à blanc, qui ne modifie rien :
+
+```bash
+sudo logrotate -d /etc/logrotate.d/nginx
+```
+
+Résultat (extrait) :
+
+```
+rotating pattern: /var/log/nginx/*.log after 1 days empty log files are not rotated, (7 rotations), old logs are removed
+```
+
+- [x] 7 rotations prises en compte, aucune erreur
+
+## Étape 30 : un journal au nom du site
+
+Nginx écrivait dans `access.log` et `error.log`. Avec un deuxième site, tout serait mélangé. Les journaux portent donc le nom du **site** (et non celui de la machine).
+
+```bash
+sudo nano /etc/nginx/sites-available/ubuntu-websrv
+```
+
+Ajouté dans **les deux** blocs `server` :
+
+```nginx
+    access_log /var/log/nginx/journal-lab_access.log;
+    error_log /var/log/nginx/journal-lab_error.log;
+```
+
+Test puis application :
+
+```bash
+sudo nginx -t
+sudo systemctl reload nginx
+```
+
+**Fausses pistes rencontrées :**
+
+- Un `:` après la directive, et le nom du fichier séparé du dossier par une espace.
+- `nginx -t` répondait alors :
+
+```
+[emerg] unknown log format "journal-lab_access.log" in /etc/nginx/sites-enabled/ubuntu-websrv:5
+```
+
+Nginx découpe la ligne aux espaces : après `access_log`, le premier mot est le fichier, le second un nom de format. Il faut donc un seul chemin complet, terminé par `.log` pour que `logrotate` le prenne en compte.
+
+- [x] Les deux nouveaux journaux existent et les visites s'y écrivent
+
+## Étape 31 : droits des nouveaux journaux
+
+```bash
+sudo ls -l /var/log/nginx/
+```
+
+Les nouveaux fichiers appartenaient à `root:root` et étaient lisibles par tous les comptes (`-rw-r--r--`), alors qu'ils contiennent des adresses IP.
+
+```bash
+sudo chown www-data:adm /var/log/nginx/journal-lab_*.log
+sudo chmod 640 /var/log/nginx/journal-lab_*.log
+```
+
+Résultat :
+
+```
+-rw-r----- 1 www-data adm ... journal-lab_access.log
+-rw-r----- 1 www-data adm ... journal-lab_error.log
+```
+
+- [x] Mêmes propriétaire et droits que les journaux d'origine
+
+## Configuration Nginx complète (26/12/2026)
+
+Fichier `/etc/nginx/sites-available/ubuntu-websrv` :
+
+```nginx
+server {
+    listen 80;
+    listen [::]:80;
+    server_name journal-lab.duckdns.org;
+    access_log /var/log/nginx/journal-lab_access.log;
+    error_log /var/log/nginx/journal-lab_error.log;
+    return 301 https://journal-lab.duckdns.org$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name journal-lab.duckdns.org;
+    access_log /var/log/nginx/journal-lab_access.log;
+    error_log /var/log/nginx/journal-lab_error.log;
+
+    ssl_certificate /etc/letsencrypt/live/journal-lab.duckdns.org/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/journal-lab.duckdns.org/privkey.pem;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    server_tokens off;
+
+    proxy_intercept_errors on;
+    error_page 404 @introuvable;
+    error_page 403 @interdit;
+    location @introuvable {
+        return 404;
+    }
+    location @interdit {
+        return 403;
+    }
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+}
+```
+
 ## Bilan
 
 - Nginx est la façade : HTTPS, redirection, HSTS, pages d'erreur 403 et 404.
 - Apache sert le contenu, joignable uniquement depuis la VM.
 - Apache enregistre toujours l'adresse réelle des visiteurs.
 - Le certificat se renouvelle par la méthode `webroot`, avec rechargement de Nginx (simulation réussie).
+- Nginx écrit dans des journaux au nom du site, gardés 7 jours.
